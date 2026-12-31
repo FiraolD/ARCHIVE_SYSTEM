@@ -336,7 +336,12 @@ async function createIndexes(client) {
   await client.query(`
     DO $request_reference_unique_migration$
     BEGIN
-      IF EXISTS (
+      IF NOT EXISTS (
+        SELECT 1
+          FROM pg_indexes
+         WHERE schemaname = current_schema()
+           AND indexname = 'idx_file_requests_request_reference_unique'
+      ) AND EXISTS (
         SELECT request_reference
           FROM file_requests
          WHERE request_reference IS NOT NULL
