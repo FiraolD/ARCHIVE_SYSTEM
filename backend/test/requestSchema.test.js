@@ -42,7 +42,7 @@ test('legacy unverified returns are migrated into the explicit verification stat
 test('request_reference has a partial unique index for non-null references', () => {
   assert.match(
     setupDatabase,
-    /CREATE UNIQUE INDEX IF NOT EXISTS idx_file_requests_request_reference_unique[\\s\\S]*?ON file_requests\\(request_reference\\) WHERE request_reference IS NOT NULL/,
+    /CREATE UNIQUE INDEX IF NOT EXISTS idx_file_requests_request_reference_unique[\s\S]*?ON file_requests\(request_reference\) WHERE request_reference IS NOT NULL/,
     'non-null request references must be unique at the database level'
   );
   assert.match(
