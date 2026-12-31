@@ -33,7 +33,7 @@ class User {
 
   static async findById(id) {
     const result = await query(
-      'SELECT id, name, email, role, avatar, created_at, last_login FROM users WHERE id = $1',
+      'SELECT id, name, email, role, avatar, created_at, last_login, is_active FROM users WHERE id = $1',
       [id]
     );
     return result.rows[0];
