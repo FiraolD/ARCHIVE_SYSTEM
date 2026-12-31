@@ -119,7 +119,9 @@ function getDocumentStorageDirectories(env = process.env) {
 function getUploadDirectory(env = process.env) {
   const [uploadDirectory] = getDocumentStorageDirectories(env);
   fs.mkdirSync(uploadDirectory, { recursive: true });
-  const publicUploadsDirectory = fs.realpathSync(path.resolve(__dirname, '../../uploads'));
+  const publicUploadsPath = path.resolve(__dirname, '../../uploads');
+  fs.mkdirSync(publicUploadsPath, { recursive: true });
+  const publicUploadsDirectory = fs.realpathSync(publicUploadsPath);
   const actualUploadDirectory = fs.realpathSync(uploadDirectory);
   if (isPathInside(publicUploadsDirectory, actualUploadDirectory)) {
     throw new Error('Document upload storage must resolve outside the publicly served uploads directory');
