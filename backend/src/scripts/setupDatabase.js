@@ -331,6 +331,24 @@ async function upgradeExistingTables(client) {
 }
 
 async function createIndexes(client) {
+  // Do not silently rewrite historical references: fail with an actionable
+  // migration error if existing data prevents enforcing uniqueness.
+  await client.query(`
+    DO $request_reference_unique_migration$
+    BEGIN
+      IF EXISTS (
+        SELECT request_reference
+          FROM file_requests
+         WHERE request_reference IS NOT NULL
+         GROUP BY request_reference
+        HAVING COUNT(*) > 1
+      ) THEN
+        RAISE EXCEPTION 'Cannot enforce unique file request references: duplicate non-null request_reference values exist. Resolve duplicates before rerunning database setup.';
+      END IF;
+    END;
+    $request_reference_unique_migration$;
+  `);
+
   await client.query(`
     CREATE INDEX IF NOT EXISTS idx_documents_archive_ref ON documents(archive_reference_number);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_legacy_unique ON documents (legacy_source, legacy_id) WHERE legacy_source IS NOT NULL;
@@ -340,6 +358,8 @@ async function createIndexes(client) {
     CREATE INDEX IF NOT EXISTS idx_file_requests_status ON file_requests(status);
     CREATE INDEX IF NOT EXISTS idx_file_requests_requested_by ON file_requests(requested_by);
     CREATE INDEX IF NOT EXISTS idx_file_requests_dates ON file_requests(request_date, expected_return_date);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_file_requests_request_reference_unique
+      ON file_requests(request_reference) WHERE request_reference IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
     CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, read);
     CREATE INDEX IF NOT EXISTS idx_drawer_assignments_active ON drawer_assignments(cabinet_id) WHERE ended_at IS NULL;
