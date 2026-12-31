@@ -28,11 +28,46 @@ GRANT USAGE ON SCHEMA public TO insurearch_sql_readonly;
 GRANT USAGE ON SCHEMA public TO insurearch_sql_writer;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO insurearch_sql_readonly;
-GRANT SELECT, INSERT, UPDATE, DELETE
-  ON ALL TABLES IN SCHEMA public TO insurearch_sql_writer;
-
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO insurearch_sql_writer;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO insurearch_sql_readonly;
+
+-- Deliberately narrow the default writer scope. The console can read all public
+-- tables, but direct DML is limited to these operational tables. In particular,
+-- it cannot modify users, roles/configuration, or audit_logs.
+GRANT INSERT, UPDATE, DELETE ON TABLE
+  documents, document_versions, file_requests, notifications
+TO insurearch_sql_writer;
+
+-- Grant sequence access only for sequences owned by the writer-allowlisted tables.
+DO $writer_sequences$
+DECLARE
+  sequence_record RECORD;
+BEGIN
+  FOR sequence_record IN
+    SELECT sequence_namespace.nspname AS schema_name,
+           sequence_class.relname AS sequence_name
+      FROM pg_class AS sequence_class
+      JOIN pg_namespace AS sequence_namespace
+        ON sequence_namespace.oid = sequence_class.relnamespace
+      JOIN pg_depend AS dependency
+        ON dependency.objid = sequence_class.oid
+       AND dependency.classid = 'pg_class'::regclass
+       AND dependency.refclassid = 'pg_class'::regclass
+      JOIN pg_class AS owning_table
+        ON owning_table.oid = dependency.refobjid
+     WHERE sequence_class.relkind = 'S'
+       AND sequence_namespace.nspname = 'public'
+       AND owning_table.relname = ANY (
+         ARRAY['documents', 'document_versions', 'file_requests', 'notifications']
+       )
+  LOOP
+    EXECUTE format(
+      'GRANT USAGE, SELECT ON SEQUENCE %I.%I TO insurearch_sql_writer',
+      sequence_record.schema_name,
+      sequence_record.sequence_name
+    );
+  END LOOP;
+END
+$writer_sequences$;
 
 -- Explicitly remove schema-creation rights if they were granted broadly.
 REVOKE CREATE ON SCHEMA public FROM insurearch_sql_readonly;
