@@ -23,7 +23,7 @@ The supplied SQL grants the writer group SELECT, INSERT, UPDATE, and DELETE on e
 
 ## Future tables
 
-PostgreSQL grants on existing tables do not automatically cover tables created later. Apply the documented `ALTER DEFAULT PRIVILEGES` statements for every role that creates application tables. Re-run the privilege review after schema-owner or migration-role changes.
+PostgreSQL grants on existing tables do not automatically cover tables created later. Apply the documented `ALTER DEFAULT PRIVILEGES` statements for every role that creates application tables. The writer's DML allowlist is intentionally not expanded automatically for future tables; a DBA must explicitly approve and grant DML on each additional table. Re-run the privilege review after schema-owner or migration-role changes.
 
 ## Fail-closed behavior
 
