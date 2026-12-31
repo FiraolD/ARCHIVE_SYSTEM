@@ -303,6 +303,11 @@ async function upgradeExistingTables(client) {
     await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
   }
 
+  // Normalize pre-existing nullable account-status columns before enforcing the invariant.
+  await client.query('UPDATE users SET is_active = TRUE WHERE is_active IS NULL');
+  await client.query('ALTER TABLE users ALTER COLUMN is_active SET DEFAULT TRUE');
+  await client.query('ALTER TABLE users ALTER COLUMN is_active SET NOT NULL');
+
   await client.query(`
     DO $document_file_migration$
     BEGIN
