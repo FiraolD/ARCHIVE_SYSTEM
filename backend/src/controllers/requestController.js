@@ -384,11 +384,14 @@ const getRequestByReference = async (req, res) => {
        JOIN documents d ON fr.document_id = d.id
        JOIN users u ON fr.requested_by = u.id
        LEFT JOIN users a ON fr.approved_by = a.id
-       WHERE fr.request_reference = $1`,
-      [reference]
+       WHERE fr.request_reference = $1
+         AND (fr.requested_by = $2 OR $3 IN ('Admin', 'File Clerk'))`,
+      [reference, req.user.id, req.user.role]
     );
 
     if (result.rows.length === 0) {
+      // Use the same response for unknown references and requests outside the
+      // caller's visibility to avoid disclosing whether another user's request exists.
       return res.status(404).json({ error: 'Request not found' });
     }
 
