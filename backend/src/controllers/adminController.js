@@ -1,100 +1,120 @@
 // src/controllers/adminController.js
-const pool = require('../config/database');
+const database = require('../config/database');
 
-/* ================================================================
- * Inline audit helper (fire-and-forget, never throws)
- * ================================================================ */
-async function audit(user, action, resource, details) {
+const MAX_ROWS = 1000;
+const STATEMENT_TIMEOUT_MS = 30000;
+const MAX_QUERY_LENGTH = 100000;
+
+async function audit(user, action, details, req) {
   try {
-    await pool.query(
-      `INSERT INTO audit_logs (user_id, user_name, action, resource, details, timestamp)
-       VALUES ($1, $2, $3, $4, $5, NOW())`,
-      [user?.id ?? null, user?.name ?? 'System', action, resource, details]
+    await database.query(
+      `INSERT INTO audit_logs
+        (user_id, user_name, action, resource, details, ip_address, user_agent, timestamp)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
+      [
+        user?.id ?? null,
+        user?.name ?? 'System',
+        action,
+        'Admin SQL Console',
+        details,
+        req.ip,
+        req.get('user-agent'),
+      ]
     );
-  } catch (err) {
-    console.error('audit() failed:', err.message);
+  } catch (error) {
+    // Audit failure must be visible to operators without leaking into the API response.
+    console.error('Admin SQL audit write failed:', error.message);
   }
 }
 
-/* ================================================================
- * POST /api/admin/query
- * ================================================================ */
 exports.executeQuery = async (req, res) => {
-  const { sql, allowWrite = false } = req.body;
-  const startTime = process.hrtime();
+  const startedAt = Date.now();
+  const { sql, allowWrite = false } = req.body || {};
 
-  if (!sql || !sql.trim()) {
+  if (typeof sql !== 'string' || !sql.trim()) {
     return res.status(400).json({ error: 'SQL query is required' });
   }
-
-  const trimmedSql = sql.trim();
-
-  // 1. Basic Security Checks
-  const isWrite = /\b(INSERT|UPDATE|DELETE|MERGE)\b/i.test(trimmedSql);
-  const isDDL = /\b(CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE|RENAME)\b/i.test(trimmedSql);
-
-  if ((isWrite || isDDL) && !allowWrite) {
-    return res.status(403).json({
-      error: 'Write operations are disabled. Please check "Allow write operations" to proceed.',
-    });
+  if (sql.length > MAX_QUERY_LENGTH) {
+    return res.status(400).json({ error: 'SQL query exceeds the 100KB limit' });
+  }
+  if (typeof allowWrite !== 'boolean') {
+    return res.status(400).json({ error: 'allowWrite must be a boolean' });
   }
 
-  // 2. Execution
+  const statement = sql.trim();
+  let client;
+
   try {
-    // Set a 30-second timeout for this specific query to prevent locking the DB
-    await pool.query('SET statement_timeout = 30000');
+    // Select a dedicated identity. Missing credentials fail closed; application
+    // DB credentials are never used as a fallback for this endpoint.
+    const queryPool = database.getAdminSqlPool(allowWrite);
+    client = await queryPool.connect();
 
-    // Execute the query
-    const result = await pool.query(trimmedSql);
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`);
 
-    // Calculate execution time
-    const diff = process.hrtime(startTime);
-    const duration = Math.round((diff[0] * 1000) + (diff[1] / 1e6));
+    // Extended protocol rejects multiple SQL commands in a single prepared
+    // statement. PostgreSQL role grants remain the actual authorization boundary.
+    const result = await client.query({ text: statement, queryMode: 'extended' });
+    await client.query('COMMIT');
 
-    // Determine Postgres command type (SELECT, INSERT, UPDATE, etc.)
-    const command = result.command; 
-    
-    // Limit rows to prevent frontend freezing (Admin console is for debugging, not bulk export)
-    const MAX_ROWS = 1000;
-    const truncated = result.rowCount > MAX_ROWS;
-    const rows = truncated ? result.rows.slice(0, MAX_ROWS) : result.rows;
+    const resultRows = result.rows || [];
+    const truncated = resultRows.length > MAX_ROWS;
+    const rows = truncated ? resultRows.slice(0, MAX_ROWS) : resultRows;
+    const command = result.command || 'UNKNOWN';
+    const duration = Date.now() - startedAt;
 
-    // Format response exactly as AdminQueryPage.tsx expects
-    const responsePayload = {
+    await audit(
+      req.user,
+      allowWrite ? 'admin.sql.write' : 'admin.sql.read',
+      `${command} | ${statement.slice(0, 500)}${statement.length > 500 ? '...' : ''}`,
+      req
+    );
+
+    return res.json({
       statementType: command,
-      command: command,
+      command,
       rowCount: result.rowCount || 0,
       duration,
       truncated,
       rows,
-      fields: result.fields.map(f => ({ name: f.name, dataTypeID: f.dataTypeID })),
-      isWrite: isWrite && !isDDL,
-      isDDL: isDDL
-    };
+      fields: result.fields?.map(field => ({
+        name: field.name,
+        dataTypeID: field.dataTypeID,
+      })) || [],
+      isWrite: allowWrite,
+      // DDL is not granted to either SQL-console role.
+      isDDL: false,
+    });
+  } catch (error) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Preserve the original query error.
+      }
+    }
 
-    // Log to audit trail
-    const actionStr = isDDL ? 'admin.sql.ddl' : isWrite ? 'admin.sql.write' : 'admin.sql.read';
-    const truncatedSql = trimmedSql.length > 150 ? trimmedSql.substring(0, 147) + '...' : trimmedSql;
-    await audit(req.user, actionStr, 'database', truncatedSql);
+    const isConfigurationError = error.code === 'ADMIN_SQL_CREDENTIALS_NOT_CONFIGURED';
+    const statusCode = isConfigurationError ? 503 : 400;
 
-    // Reset timeout so it doesn't leak to standard app queries
-    await pool.query('SET statement_timeout = 0');
+    await audit(
+      req.user,
+      'admin.sql.error',
+      `${isConfigurationError ? 'SQL console credentials unavailable' : 'SQL execution failed'} | code=${error.code || 'UNKNOWN'}`,
+      req
+    );
 
-    res.json(responsePayload);
-  } catch (err) {
-    // Format Postgres error for the frontend UI
-    const errorResponse = {
-      error: err.message,
-      code: err.code,
-      detail: err.detail,
-      hint: err.hint,
-      position: err.position,
-      statementType: isDDL ? 'DDL' : isWrite ? 'WRITE' : 'READ'
-    };
+    console.error('Admin SQL execution failed:', error.code || error.message);
 
-    // Log failed attempts too
-    await audit(req.user, 'admin.sql.error', 'database', err.message);
-
-    res.status(400).json(errorResponse);
+    return res.status(statusCode).json({
+      error: isConfigurationError
+        ? error.message
+        : 'SQL execution failed. Check the query and the permissions of the configured SQL-console database role.',
+      code: error.code,
+      duration: Date.now() - startedAt,
+    });
+  } finally {
+    if (client) client.release();
   }
 };
