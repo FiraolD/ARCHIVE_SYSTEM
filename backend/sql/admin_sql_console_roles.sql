@@ -28,6 +28,7 @@ GRANT USAGE ON SCHEMA public TO insurearch_sql_readonly;
 GRANT USAGE ON SCHEMA public TO insurearch_sql_writer;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO insurearch_sql_readonly;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO insurearch_sql_writer;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO insurearch_sql_readonly;
 
 -- Deliberately narrow the default writer scope. The console can read all public
