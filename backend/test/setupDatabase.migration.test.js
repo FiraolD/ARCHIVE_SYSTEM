@@ -44,6 +44,16 @@ test('database setup is repeatable and preserves existing schema and records', {
       ['file_mime', 'file_path', 'file_size', 'owner_id'],
     );
 
+    const activeColumn = await adminPool.query(
+      `SELECT column_name, is_nullable, column_default
+         FROM information_schema.columns
+        WHERE table_schema = $1 AND table_name = 'users' AND column_name = 'is_active'`,
+      [schema],
+    );
+    assert.equal(activeColumn.rows.length, 1);
+    assert.equal(activeColumn.rows[0].is_nullable, 'NO');
+    assert.match(activeColumn.rows[0].column_default, /true/i);
+
     const initial = await adminPool.query(
       `SELECT
         (SELECT count(*)::int FROM "${schema}".users) AS users,
@@ -71,8 +81,21 @@ test('database setup is repeatable and preserves existing schema and records', {
        RETURNING id`,
     );
 
+    // Simulate a legacy database whose users table predates account activation.
+    await adminPool.query('ALTER TABLE "' + schema + '".users DROP COLUMN is_active');
+
     // Existing seed accounts must not require seed passwords on later runs.
     await runSetup({});
+
+    const restoredActiveColumn = await adminPool.query(
+      `SELECT is_nullable, column_default
+         FROM information_schema.columns
+        WHERE table_schema = $1 AND table_name = 'users' AND column_name = 'is_active'`,
+      [schema],
+    );
+    assert.equal(restoredActiveColumn.rows.length, 1);
+    assert.equal(restoredActiveColumn.rows[0].is_nullable, 'NO');
+    assert.match(restoredActiveColumn.rows[0].column_default, /true/i);
 
     const migratedDocument = await adminPool.query(
       `SELECT file_path FROM "${schema}".documents WHERE id = $1`,

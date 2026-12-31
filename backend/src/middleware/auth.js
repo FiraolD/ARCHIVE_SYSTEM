@@ -11,11 +11,11 @@ const authenticate = async (req, res, next) => {
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const result = await query(
-      'SELECT id, name, email, role, avatar, must_change_password FROM users WHERE id = $1',
+      'SELECT id, name, email, role, avatar, must_change_password, is_active FROM users WHERE id = $1',
       [decoded.userId]
     );
 
-    if (result.rows.length === 0) {
+    if (result.rows.length === 0 || result.rows[0].is_active === false) {
       throw new Error();
     }
 

@@ -60,6 +60,7 @@ async function createTables(client) {
       email VARCHAR(100) UNIQUE NOT NULL,
       password_hash VARCHAR(255) NOT NULL,
       must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
       role user_role NOT NULL DEFAULT 'Agent',
       avatar TEXT,
       department_name VARCHAR(100),
@@ -275,6 +276,7 @@ async function upgradeExistingTables(client) {
   // Columns required by current code, added if a database predates them.
   const columnUpgrades = [
     { table: 'users', column: 'must_change_password', type: 'BOOLEAN NOT NULL DEFAULT FALSE' },
+    { table: 'users', column: 'is_active', type: 'BOOLEAN NOT NULL DEFAULT TRUE' },
     { table: 'users', column: 'department_name', type: 'VARCHAR(100)' },
     { table: 'documents', column: 'owner_id', type: 'UUID REFERENCES users(id)' },
     { table: 'documents', column: 'file_size', type: 'BIGINT' },
@@ -300,6 +302,11 @@ async function upgradeExistingTables(client) {
   for (const { table, column, type } of columnUpgrades) {
     await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
   }
+
+  // Normalize pre-existing nullable account-status columns before enforcing the invariant.
+  await client.query('UPDATE users SET is_active = TRUE WHERE is_active IS NULL');
+  await client.query('ALTER TABLE users ALTER COLUMN is_active SET DEFAULT TRUE');
+  await client.query('ALTER TABLE users ALTER COLUMN is_active SET NOT NULL');
 
   await client.query(`
     DO $document_file_migration$
