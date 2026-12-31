@@ -60,6 +60,7 @@ async function createTables(client) {
       email VARCHAR(100) UNIQUE NOT NULL,
       password_hash VARCHAR(255) NOT NULL,
       must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
       role user_role NOT NULL DEFAULT 'Agent',
       avatar TEXT,
       department_name VARCHAR(100),
@@ -275,6 +276,7 @@ async function upgradeExistingTables(client) {
   // Columns required by current code, added if a database predates them.
   const columnUpgrades = [
     { table: 'users', column: 'must_change_password', type: 'BOOLEAN NOT NULL DEFAULT FALSE' },
+    { table: 'users', column: 'is_active', type: 'BOOLEAN NOT NULL DEFAULT TRUE' },
     { table: 'users', column: 'department_name', type: 'VARCHAR(100)' },
     { table: 'documents', column: 'owner_id', type: 'UUID REFERENCES users(id)' },
     { table: 'documents', column: 'file_size', type: 'BIGINT' },
