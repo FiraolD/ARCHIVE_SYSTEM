@@ -65,7 +65,7 @@ router.patch('/:id/return',
   requestController.returnDocument
 );
 
-// Public route for reference lookup (still requires authentication)
+// Authenticated reference lookup; controller enforces requester ownership or archive-role access
 router.get('/reference/:reference', 
   authenticate,
   requestController.getRequestByReference

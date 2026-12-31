@@ -37,3 +37,17 @@ test('legacy unverified returns are migrated into the explicit verification stat
     'legacy requests with a Returned document must remain pending verification after upgrade'
   );
 });
+
+
+test('request_reference has a partial unique index for non-null references', () => {
+  assert.match(
+    setupDatabase,
+    /CREATE UNIQUE INDEX IF NOT EXISTS idx_file_requests_request_reference_unique[\s\S]*?ON file_requests\(request_reference\) WHERE request_reference IS NOT NULL/,
+    'non-null request references must be unique at the database level'
+  );
+  assert.match(
+    setupDatabase,
+    /Cannot enforce unique file request references: duplicate non-null request_reference values exist/,
+    'migration must stop with an actionable error when legacy duplicates exist'
+  );
+});
